@@ -1,6 +1,6 @@
 --═══════════════════════════════════════════════════════════════════
 -- TFK HUB — Full Merge + Void/Bring + Force Field + Sync Autoclicker
--- + Custom Keybinds on every toggle
+-- WITH CUSTOM KEYBINDS (Fixed 200 Local Limit Crash)
 --═══════════════════════════════════════════════════════════════════
 
 local players = game:GetService("Players")
@@ -28,12 +28,11 @@ local Players = players
 local RunService = runService
 
 --═══════════════════════════════════════════════════════════════════
--- CUSTOM KEYBIND SYSTEM
+-- CUSTOM KEYBIND SYSTEM (Table-based to avoid local limit)
 --═══════════════════════════════════════════════════════════════════
-local KeybindConns = {}
-local KeybindStates = {}
+KeybindData = { Conns = {}, States = {} }
 
-local function parseKey(name)
+function ParseKey(name)
   if not name or name == "" then return nil end
   local clean = tostring(name):gsub("%s+", "")
   if clean == "" then return nil end
@@ -50,41 +49,35 @@ local function parseKey(name)
   local up = clean:upper()
   if aliases[up] then
     local ok, e = pcall(function() return Enum.KeyCode[aliases[up]] end)
-    if ok then return e end
+    if ok and e then return e end
   end
-  -- Try direct
-  local ok, e = pcall(function() return Enum.KeyCode[clean] end)
-  if ok and e then return e end
+  local ok1, e1 = pcall(function() return Enum.KeyCode[clean] end)
+  if ok1 and e1 then return e1 end
   local ok2, e2 = pcall(function() return Enum.KeyCode[up] end)
   if ok2 and e2 then return e2 end
-  -- Capitalize first, lowercase rest for names like "F1"
   local capped = clean:sub(1,1):upper() .. clean:sub(2):lower()
   local ok3, e3 = pcall(function() return Enum.KeyCode[capped] end)
   if ok3 and e3 then return e3 end
   return nil
 end
 
-local function registerKeybind(id, keyName, callback)
-  if KeybindConns[id] then
-    pcall(function() KeybindConns[id]:Disconnect() end)
-    KeybindConns[id] = nil
+function RegisterKeybind(id, keyName, callback)
+  if KeybindData.Conns[id] then
+    pcall(function() KeybindData.Conns[id]:Disconnect() end)
+    KeybindData.Conns[id] = nil
   end
   if not keyName or keyName == "" then return end
-  local keyEnum = parseKey(keyName)
-  if not keyEnum then
-    warn("[TFK Keybind] Unknown key: " .. tostring(keyName))
-    return
-  end
-  KeybindConns[id] = userInputService.InputBegan:Connect(function(input, gp)
+  local keyEnum = ParseKey(keyName)
+  if not keyEnum then return end
+  KeybindData.Conns[id] = userInputService.InputBegan:Connect(function(input, gp)
     if gp then return end
     if input.KeyCode == keyEnum then
-      if callback then callback() end
+      if callback then pcall(callback) end
     end
   end)
 end
 
--- Creates a toggle + a keybind input below it. Returns the toggle object.
-local function ToggleWithKeybind(tab, opts)
+function ToggleWithKeybind(tab, opts)
   local name = opts.Name
   local default = opts.CurrentValue or false
   local callback = opts.Callback
@@ -92,11 +85,11 @@ local function ToggleWithKeybind(tab, opts)
   local defaultKey = opts.DefaultKeybind or ""
   local id = opts.KeybindId or (name .. "_" .. tostring(math.random(100000, 999999)))
 
-  KeybindStates[id] = default
+  KeybindData.States[id] = default
 
   local function fire(v)
-    KeybindStates[id] = v
-    if callback then callback(v) end
+    KeybindData.States[id] = v
+    if callback then pcall(callback, v) end
   end
 
   local toggle = tab:CreateToggle({
@@ -104,34 +97,31 @@ local function ToggleWithKeybind(tab, opts)
     CurrentValue = default,
     Flag = flag,
     Callback = function(v)
-      KeybindStates[id] = v
-      if callback then callback(v) end
+      KeybindData.States[id] = v
+      if callback then pcall(callback, v) end
     end,
   })
 
-  local kbCurrent = defaultKey
-  tab:CreateInput({
-    Name = "⌨ Keybind for: " .. name,
-    PlaceholderText = "type key (Q, Shift, Space...) blank=off",
-    CurrentValue = defaultKey,
-    RemoveTextAfterFocusLost = true,
-    Flag = (flag or id) .. "_keybind",
-    Callback = function(text)
-      kbCurrent = text
-      registerKeybind(id, text, function()
-        local newVal = not KeybindStates[id]
-        pcall(function() toggle:Set(newVal) end)
-        fire(newVal)
-      end)
-      if text ~= "" then
-        result2:Notify({ Title = "Keybind Set", Content = name .. " -> " .. text:upper(), Duration = 2 })
-      end
-    end,
-  })
+  pcall(function()
+    tab:CreateInput({
+      Name = "Keybind: " .. name,
+      PlaceholderText = "key (Q, Shift...) blank=none",
+      CurrentValue = defaultKey,
+      RemoveTextAfterFocusLost = true,
+      Flag = (flag or id) .. "_kb",
+      Callback = function(text)
+        RegisterKeybind(id, text, function()
+          local newVal = not KeybindData.States[id]
+          pcall(function() toggle:Set(newVal) end)
+          fire(newVal)
+        end)
+      end,
+    })
+  end)
 
   if defaultKey ~= "" then
-    registerKeybind(id, defaultKey, function()
-      local newVal = not KeybindStates[id]
+    RegisterKeybind(id, defaultKey, function()
+      local newVal = not KeybindData.States[id]
       pcall(function() toggle:Set(newVal) end)
       fire(newVal)
     end)
@@ -246,7 +236,7 @@ _G.AuraSpeed = 100
 --═══════════════════════════════════════════════════════════════════
 -- GLOBAL CONFIG
 --═══════════════════════════════════════════════════════════════════
-local CONFIG = {
+CONFIG = {
   GlobalWhitelist = "",
   GlobalBlacklist = "",
   BringTargetName = "",
@@ -295,11 +285,11 @@ end
 --═══════════════════════════════════════════════════════════════════
 -- VOID / BRING LOGIC (SEQUENTIAL — Paz hub exact)
 --═══════════════════════════════════════════════════════════════════
-local VOID_STEP_DELAY  = 0.20
-local BRING_STEP_DELAY = 0.11
-local _queueRunning    = false
+VOID_STEP_DELAY  = 0.20
+BRING_STEP_DELAY = 0.11
+_queueRunning    = false
 
-local function _startInstaReturn(savedCFrame, duration)
+function _startInstaReturn(savedCFrame, duration)
   local startTime = tick()
   local conn
   conn = RunService.Heartbeat:Connect(function()
@@ -318,7 +308,7 @@ local function _startInstaReturn(savedCFrame, duration)
   return conn
 end
 
-local function performVoidOne(targetPlayer)
+function performVoidOne(targetPlayer)
   if not targetPlayer or not targetPlayer.Character then return end
   local hrp0 = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
   if not hrp0 then return end
@@ -358,7 +348,7 @@ local function performVoidOne(targetPlayer)
   if conn then conn:Disconnect() end
 end
 
-local function performBringOne(targetPlayer, customDestPos)
+function performBringOne(targetPlayer, customDestPos)
   if not targetPlayer or not targetPlayer.Character then return end
   local hrp = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
   if not hrp then return end
@@ -399,7 +389,7 @@ local function performBringOne(targetPlayer, customDestPos)
   task.wait(0.18)
 end
 
-local function runSequentialQueue(playersList, actionName)
+function runSequentialQueue(playersList, actionName)
   if _queueRunning then
     warn("[Queue] Already running — try again in a moment")
     return
@@ -425,7 +415,7 @@ local function runSequentialQueue(playersList, actionName)
   end)
 end
 
-local function collectTargets()
+function collectTargets()
   local raw = CONFIG.BringTargetName
   if raw == nil or raw == "" then
     local out = {}
@@ -469,13 +459,13 @@ local function collectTargets()
   return out
 end
 
-local function handleVoidButton()
+function handleVoidButton()
   local targets = collectTargets()
   print("[Void] Queued " .. #targets .. " target(s)")
   runSequentialQueue(targets, "void")
 end
 
-local function handleBringButton()
+function handleBringButton()
   local targets = collectTargets()
   print("[Bring] Queued " .. #targets .. " target(s)")
   runSequentialQueue(targets, "bring")
@@ -484,7 +474,7 @@ end
 --═══════════════════════════════════════════════════════════════════
 -- FORCE FIELD SHIELD LOOP
 --═══════════════════════════════════════════════════════════════════
-local isPushing = false
+isPushing = false
 runService.Heartbeat:Connect(function()
   if not CONFIG.ShieldEnabled or not localPlayer.Character then return end
   local hrp = localPlayer.Character:FindFirstChild("HumanoidRootPart")
@@ -533,7 +523,7 @@ end)
 --═══════════════════════════════════════════════════════════════════
 -- TFK SHARED STATE + HELPERS
 --═══════════════════════════════════════════════════════════════════
-local v2t = {
+v2t = {
   titleText = "TFK HUB", titleColor = Color3.fromRGB(255, 100, 100),
   showTitle = true, rgbEnabled = false, rgbSpeed = 1,
   blackWhiteEnabled = false, blackWhiteSpeed = 2,
@@ -550,7 +540,7 @@ local v2t = {
   autoKillTPEnabled = false, autoKillTarget = "", autoFarmPosition = "Front",
 }
 
-local function f1t(p1)
+function f1t(p1)
   if not p1 or p1 == "" then return nil end
   local lower = string.lower(p1)
   for _, value in ipairs(players:GetPlayers()) do
@@ -559,28 +549,29 @@ local function f1t(p1)
   return nil
 end
 
-local v3t = {}
-local map = {}
-local total = 0
-local TFKHPInfo
+v3t = {}
+map = {}
+total = 0
+TFKHPInfo = nil
 
-local function f2t() if TFKHPInfo then TFKHPInfo:Destroy(); TFKHPInfo = nil end end
-local function f3t(title, content, p2) result2:Notify({ Title = title, Content = content, Duration = p2 or 3 }) end
-local f4t
-local function getHumanoid(character)
+function f2t() if TFKHPInfo then TFKHPInfo:Destroy(); TFKHPInfo = nil end end
+function f3t(title, content, p2) result2:Notify({ Title = title, Content = content, Duration = p2 or 3 }) end
+f4t = nil
+function getHumanoid(character)
   local instance = character or f4t()
   return instance and instance:FindFirstChildOfClass("Humanoid")
 end
 function f4t() return localPlayer.Character end
-local function getHumanoidRootPart(character2)
+function getHumanoidRootPart(character2)
   local instance2 = character2 or f4t()
   return instance2 and instance2:FindFirstChild("HumanoidRootPart")
 end
 
-local TFKCustomTitle, titleText
-local function f5t() if TFKCustomTitle then TFKCustomTitle:Destroy(); TFKCustomTitle = nil; titleText = nil end end
-local f6t
-local function f7t(p3)
+TFKCustomTitle = nil
+titleText = nil
+function f5t() if TFKCustomTitle then TFKCustomTitle:Destroy(); TFKCustomTitle = nil; titleText = nil end end
+f6t = nil
+function f7t(p3)
   local v4 = f1t(p3)
   if v4 and v4 ~= localPlayer then return v4.Character end
   return f6t(p3)
@@ -596,7 +587,7 @@ function f6t(p4)
   return nil
 end
 
-local function makeTextLabel()
+function makeTextLabel()
   local instance3 = f4t()
   local head = instance3 and instance3:FindFirstChild("Head")
   if not v2t.showTitle or not head or v2t.titleText == "" then f5t(); return end
@@ -624,7 +615,7 @@ local function makeTextLabel()
   end
 end
 
-local function makeTextLabel2()
+function makeTextLabel2()
   local instance4 = f4t()
   local head2 = instance4 and instance4:FindFirstChild("Head")
   local humanoid = getHumanoid(instance4)
@@ -682,7 +673,7 @@ end
 --═══════════════════════════════════════════════════════════════════
 -- WINDOW
 --═══════════════════════════════════════════════════════════════════
-local window = result2:CreateWindow({
+window = result2:CreateWindow({
   Name = "TFK HUB | Best B&G Highschool Script",
   Icon = 0,
   LoadingTitle = "Loading TFK Hub...",
@@ -716,7 +707,7 @@ end)
 --═══════════════════════════════════════════════════════════════════
 -- TAB: TITLES & HP BAR
 --═══════════════════════════════════════════════════════════════════
-local tab = window:CreateTab("Titles & HP Bar", "palette")
+tab = window:CreateTab("Titles & HP Bar", "palette")
 tab:CreateSection("Custom Title")
 tab:CreateInput({
   Name = "Enter Custom Title",
@@ -772,7 +763,7 @@ ToggleWithKeybind(tab, {
 --═══════════════════════════════════════════════════════════════════
 -- TAB: PVP & CARRY SPAM
 --═══════════════════════════════════════════════════════════════════
-local tab2 = window:CreateTab("PVP & Carry Spam", nil)
+tab2 = window:CreateTab("PVP & Carry Spam", nil)
 tab2:CreateSection("Youtube Music Player")
 tab2:CreateButton({
   Name = "Music Player V8 (Not by me but very cool script)",
@@ -836,10 +827,10 @@ tab2:CreateButton({
 })
 
 tab2:CreateSection("Semi GodMode")
-local flag2 = false
-local v3b = 134769837801223
+flag2 = false
+v3b = 134769837801223
 
-local function makeAnimation()
+function makeAnimation()
   local character4 = players.LocalPlayer.Character
   if character4 then
     local humanoid3 = character4:FindFirstChild("Humanoid")
@@ -851,8 +842,9 @@ local function makeAnimation()
   end
 end
 
-local f6, v4
-local function f7()
+f6 = nil
+v4 = nil
+function f7()
   flag2 = not flag2
   if flag2 then
     f6()
@@ -880,7 +872,7 @@ tab2:CreateParagraph({
 })
 
 tab2:CreateSection("Carrying Vulnerability")
-local carryNameInput = tab2:CreateInput({
+carryNameInput = tab2:CreateInput({
   Name = "Carry Name",
   PlaceholderText = "Enter carry name...",
   RemoveTextAfterFocus = false,
@@ -974,7 +966,7 @@ ToggleWithKeybind(tab2, {
 --═══════════════════════════════════════════════════════════════════
 -- TFK COMBAT & DEFENSE TAB
 --═══════════════════════════════════════════════════════════════════
-local combatDefenseTab = window:CreateTab("Combat & Defense", "shield")
+combatDefenseTab = window:CreateTab("Combat & Defense", "shield")
 
 combatDefenseTab:CreateSection("Void / Bring")
 
@@ -1044,20 +1036,20 @@ combatDefenseTab:CreateSlider({
 
 combatDefenseTab:CreateSection("PC Aura (Auto-Clicker Synced)")
 
-local list4 = {}
-local v43 = {}
-local text10 = ""
-local v44 = true
-local flag8 = false
-local clamped3 = 16
-local range = 15
-local hitboxSize = 25
-local hitboxVisibility = 1
-local v45 = true
-local map4 = {}
-local flag9 = false
+list4 = {}
+v43 = {}
+text10 = ""
+v44 = true
+flag8 = false
+clamped3 = 16
+range = 15
+hitboxSize = 25
+hitboxVisibility = 1
+v45 = true
+map4 = {}
+flag9 = false
 
-local v46 = {
+v46 = {
   ["rbxassetid://78215114906302"] = true,
   ["rbxassetid://82990592496976"] = true,
   ["rbxassetid://118382180791352"] = true,
@@ -1067,26 +1059,26 @@ local v46 = {
   ["rbxassetid://72156524420062"] = true,
 }
 
-local function f26(p18)
+function f26(p18)
   if p18 and p18.Animation and v46[p18.Animation.AnimationId] then
     pcall(function() p18:Stop() end)
   end
 end
 
-local v47
-local function f27()
+v47 = nil
+function f27()
   local v48 = v47
   v47 = nil
   if v48 then pcall(function() task.cancel(v48) end) end
 end
 
-local function f28(p19)
+function f28(p19)
   if not p19 or not p19.Character then return false end
   local humanoid6 = p19.Character:FindFirstChildOfClass("Humanoid")
   return humanoid6 ~= nil and humanoid6.Health > 0
 end
 
-local function f29(player)
+function f29(player)
   if not player or not player.Character then return end
   local humanoidRootPart11 = player.Character:FindFirstChild("HumanoidRootPart")
   local v49 = map4[player]
@@ -1103,8 +1095,8 @@ local function f29(player)
   map4[player] = nil
 end
 
-local v50
-local function f30()
+v50 = nil
+function f30()
   if v47 then return end
   v47 = task.spawn(function()
     while flag8 and v50 do
@@ -1114,14 +1106,15 @@ local function f30()
   end)
 end
 
-local connect, connect2
-local function f31()
+connect = nil
+connect2 = nil
+function f31()
   flag9 = false
   if connect then pcall(function() connect:Disconnect() end); connect = nil end
   if connect2 then pcall(function() connect2:Disconnect() end); connect2 = nil end
 end
 
-local function f32(key7)
+function f32(key7)
   if not key7 or not key7.Character then return end
   local humanoidRootPart12 = key7.Character:FindFirstChild("HumanoidRootPart")
   if not humanoidRootPart12 then return end
@@ -1142,7 +1135,7 @@ local function f32(key7)
   end)
 end
 
-local function f33(character6)
+function f33(character6)
   if not flag8 or not v45 or not character6 then return end
   local humanoid7 = character6:FindFirstChildOfClass("Humanoid") or character6:WaitForChild("Humanoid", 3)
   if not humanoid7 then return end
@@ -1153,7 +1146,7 @@ local function f33(character6)
   connect = animator.AnimationPlayed:Connect(f26)
 end
 
-local function f34()
+function f34()
   if not v45 or flag9 then return end
   flag9 = true
   if localPlayer.Character then task.spawn(f33, localPlayer.Character) end
@@ -1164,20 +1157,20 @@ local function f34()
   end)
 end
 
-local function f35()
+function f35()
   for key8 in pairs(map4) do f29(key8) end
   v50 = nil
 end
 
-local function f36()
+function f36()
   flag8 = false
   f35()
   f31()
   f27()
 end
 
-local f37
-local function f38()
+f37 = nil
+function f38()
   local huge2 = math.huge
   local humanoidRootPart13 = localPlayer.Character and localPlayer.Character:FindFirstChild("HumanoidRootPart")
   if not humanoidRootPart13 then return nil, math.huge end
@@ -1194,10 +1187,10 @@ local function f38()
   return v51, huge2
 end
 
-local renderStepped = runService.RenderStepped
-local f39
+renderStepped = runService.RenderStepped
+f39 = nil
 
-local function makeTextLabel7(player2)
+function makeTextLabel7(player2)
   f39(player2)
   if not v44 or player2 == localPlayer or not f37(player2) then return end
   local character8 = player2.Character
@@ -1242,7 +1235,7 @@ renderStepped:Connect(function()
   f30()
 end)
 
-local function getGsub(p20) return tostring(p20 or ""):lower():gsub("%s+", "") end
+function getGsub(p20) return tostring(p20 or ""):lower():gsub("%s+", "") end
 
 function f37(p21)
   if not p21 then return false end
@@ -1260,16 +1253,16 @@ function f39(key9)
   if instance7 then pcall(function() instance7:Destroy() end); v43[key9] = nil end
 end
 
-local function f40()
+function f40()
   for _, value51 in ipairs(players:GetPlayers()) do makeTextLabel7(value51) end
 end
 
-local autoClickerToggleRef
-local pcAuraToggleRef
-local autoClickerThread = nil
-local autoClickerInternalState = false
+autoClickerToggleRef = nil
+pcAuraToggleRef = nil
+autoClickerThread = nil
+autoClickerInternalState = false
 
-local function doViewportClick()
+function doViewportClick()
   if not virtualInputManager then return end
   local cam = workspaceService.CurrentCamera
   if not cam then return end
@@ -1285,7 +1278,7 @@ local function doViewportClick()
   end)
 end
 
-local function startAutoClicker()
+function startAutoClicker()
   if autoClickerThread then return end
   autoClickerInternalState = true
   autoClickerThread = task.spawn(function()
@@ -1297,7 +1290,7 @@ local function startAutoClicker()
   end)
 end
 
-local function stopAutoClicker()
+function stopAutoClicker()
   autoClickerInternalState = false
   if autoClickerThread then
     pcall(function() task.cancel(autoClickerThread) end)
@@ -1305,7 +1298,7 @@ local function stopAutoClicker()
   end
 end
 
-local function setAutoClickerUISilently(on)
+function setAutoClickerUISilently(on)
   if autoClickerToggleRef then
     pcall(function() autoClickerToggleRef:Set(on) end)
   end
@@ -1479,11 +1472,11 @@ combatDefenseTab:CreateSlider({
   Callback = function(value13) v2t.hitboxDistance = value13 end,
 })
 
-local localPlayer3 = players.LocalPlayer
-local hitboxAura = false
-local seen = {}
+localPlayer3 = players.LocalPlayer
+hitboxAura = false
+seen = {}
 
-local function f8(p5)
+function f8(p5)
   if p5 and p5.Character then
     local hrp = p5.Character:FindFirstChild("HumanoidRootPart")
     if hrp then
@@ -1547,11 +1540,11 @@ ToggleWithKeybind(combatDefenseTab, {
 
 combatDefenseTab:CreateSection("Game-System Switches")
 
-local antiGrabEnabled = false
-local antiGrabDelay = 0.2
-local antiGrabCooldown = false
+antiGrabEnabled = false
+antiGrabDelay = 0.2
+antiGrabCooldown = false
 
-local function setupAntiGrab(character)
+function setupAntiGrab(character)
   local hum = character:WaitForChild("Humanoid", 10)
   local hrp = character:WaitForChild("HumanoidRootPart", 10)
   if not hum or not hrp then return end
@@ -1645,7 +1638,7 @@ ToggleWithKeybind(combatDefenseTab, {
 --═══════════════════════════════════════════════════════════════════
 -- MOVEMENT & ANTI HIT
 --═══════════════════════════════════════════════════════════════════
-local tab2m = window:CreateTab("Movement & Anti Hit", "move")
+tab2m = window:CreateTab("Movement & Anti Hit", "move")
 tab2m:CreateSection("TP Walk")
 tab2m:CreateSlider({
   Name = "TP Walk Step", Range = { 0.1, 5 }, Increment = 0.1, Suffix = " studs/frame",
@@ -1747,7 +1740,7 @@ tab2m:CreateButton({
 --═══════════════════════════════════════════════════════════════════
 -- KILL FARMING BOT
 --═══════════════════════════════════════════════════════════════════
-local tab3 = window:CreateTab("Kill Farming Bot", "bot")
+tab3 = window:CreateTab("Kill Farming Bot", "bot")
 tab3:CreateSection("Rush (Player Target)")
 tab3:CreateInput({
   Name = "Player Target", PlaceholderText = "Player username or display name",
@@ -1794,9 +1787,9 @@ ToggleWithKeybind(tab3, {
 --═══════════════════════════════════════════════════════════════════
 -- TFK MAIN LOOP
 --═══════════════════════════════════════════════════════════════════
-local now = 0
-local health
-local cframe
+now = 0
+health = nil
+cframe = nil
 
 v3t.main = runService.Heartbeat:Connect(function(delta)
   local v10 = f4t()
@@ -1967,28 +1960,28 @@ makeTextLabel2()
 --═══════════════════════════════════════════════════════════════════
 -- FREEZE GUI
 --═══════════════════════════════════════════════════════════════════
-local freezeTab = window:CreateTab("Freeze GUI", "snowflake")
+freezeTab = window:CreateTab("Freeze GUI", "snowflake")
 freezeTab:CreateButton({
   Name = "Open Freeze GUI",
   Callback = function()
-    local declineRequest = replicatedStorage.DeclineRequest
-    local carryStarted = replicatedStorage.CarryStarted
-    local sendRequestGui = replicatedStorage.SendRequestGui
-    local stopCarry = replicatedStorage.StopCarry
-    local togglePrompts = replicatedStorage.TogglePrompts
-    local carryRequest = replicatedStorage.CarryRequest
-    local localPlayer4 = players.LocalPlayer
-    local v25 = {}
+    declineRequest = replicatedStorage.DeclineRequest
+    carryStarted = replicatedStorage.CarryStarted
+    sendRequestGui = replicatedStorage.SendRequestGui
+    stopCarry = replicatedStorage.StopCarry
+    togglePrompts = replicatedStorage.TogglePrompts
+    carryRequest = replicatedStorage.CarryRequest
+    localPlayer4 = players.LocalPlayer
+    v25 = {}
 
-    local function f11(key5, p6) return v25[key5] ~= nil and v25[key5] or p6 end
-    local function f12(key6, text) v25[key6] = text end
-    local function f13(text2)
+    function f11(key5, p6) return v25[key5] ~= nil and v25[key5] or p6 end
+    function f12(key6, text) v25[key6] = text end
+    function f13(text2)
       local list = {}
       if text2 == "" then return list end
       for match2 in text2:gmatch("%S+") do table.insert(list, match2:lower()) end
       return list
     end
-    local function f14(text3, list2)
+    function f14(text3, list2)
       if #list2 == 0 then return true end
       local lower3 = text3:lower()
       for _, value44 in ipairs(list2) do
@@ -1996,7 +1989,7 @@ freezeTab:CreateButton({
       end
       return false
     end
-    local function f15(text4, list3)
+    function f15(text4, list3)
       local lower4 = text4:lower()
       for _, value45 in ipairs(list3) do
         if lower4:find(value45, 1, true) then return true end
@@ -2004,12 +1997,12 @@ freezeTab:CreateButton({
       return false
     end
 
-    local map2 = {}
-    local v26 = { requests = 0, carries = 0, guis = 0, prompts = 0 }
-    local function f16() return v26 end
-    local function f17() v26 = { requests = 0, carries = 0, guis = 0, prompts = 0 } end
+    map2 = {}
+    v26 = { requests = 0, carries = 0, guis = 0, prompts = 0 }
+    function f16() return v26 end
+    function f17() v26 = { requests = 0, carries = 0, guis = 0, prompts = 0 } end
 
-    local function f18()
+    function f18()
       if map2.declineRequest then map2.declineRequest:Disconnect() end
       if map2.carryStarted then map2.carryStarted:Disconnect() end
       if map2.sendRequestGui then map2.sendRequestGui:Disconnect() end
@@ -2065,13 +2058,13 @@ freezeTab:CreateButton({
       end)
     end
 
-    local function f19()
+    function f19()
       for _, value46 in pairs(map2) do if value46 then value46:Disconnect() end end
       map2 = {}; f17()
     end
 
-    local map3 = {}
-    local function f20()
+    map3 = {}
+    function f20()
       if map3.megaSpamLoop then map3.megaSpamLoop:Disconnect() end
       if map3.acceptIncoming then map3.acceptIncoming:Disconnect() end
       map3.acceptIncoming = sendRequestGui.OnClientEvent:Connect(function(p9)
@@ -2111,12 +2104,12 @@ freezeTab:CreateButton({
       end)
     end
 
-    local function f21()
+    function f21()
       for _, value47 in pairs(map3) do if value47 then value47:Disconnect() end end
       map3 = {}
     end
 
-    local function f22()
+    function f22()
       if map3.declineLoop then map3.declineLoop:Disconnect() end
       map3.declineLoop = runService.Heartbeat:Connect(function()
         if f11("AutoDeclineRequests", false) then
@@ -2125,12 +2118,12 @@ freezeTab:CreateButton({
       end)
     end
 
-    local function f23()
+    function f23()
       if map3.declineLoop then map3.declineLoop:Disconnect(); map3.declineLoop = nil end
     end
 
-    local v39 = {}
-    local function f24()
+    v39 = {}
+    function f24()
       if v39.spamLoop then v39.spamLoop:Disconnect() end
       v39.spamLoop = runService.Heartbeat:Connect(function()
         local findFirstChild
@@ -2144,16 +2137,16 @@ freezeTab:CreateButton({
       end)
     end
 
-    local function f25()
+    function f25()
       if v39.spamLoop then v39.spamLoop:Disconnect(); v39.spamLoop = nil end
     end
 
-    local combinedAutoToolsGUI = Instance.new("ScreenGui")
+    combinedAutoToolsGUI = Instance.new("ScreenGui")
     combinedAutoToolsGUI.Name = "TFKFreezeGUI"
     combinedAutoToolsGUI.ResetOnSpawn = false
     combinedAutoToolsGUI.Parent = coreGui
 
-    local frame = Instance.new("Frame")
+    frame = Instance.new("Frame")
     frame.Size = UDim2.new(0, 380, 0, 650)
     frame.Position = UDim2.new(0.5, -190, 0.5, -325)
     frame.BackgroundColor3 = Color3.fromRGB(35, 20, 20)
@@ -2165,14 +2158,14 @@ freezeTab:CreateButton({
     frame.Parent = combinedAutoToolsGUI
     Instance.new("UICorner", frame).CornerRadius = UDim.new(0, 12)
 
-    local frame2 = Instance.new("Frame")
+    frame2 = Instance.new("Frame")
     frame2.Size = UDim2.new(1, 0, 0, 45)
     frame2.BackgroundColor3 = Color3.fromRGB(220, 50, 50)
     frame2.BorderSizePixel = 0
     frame2.Parent = frame
     Instance.new("UICorner", frame2).CornerRadius = UDim.new(0, 12, 0, 0)
 
-    local textLabel = Instance.new("TextLabel")
+    textLabel = Instance.new("TextLabel")
     textLabel.Size = UDim2.new(1, -50, 1, 0)
     textLabel.Position = UDim2.new(0, 10, 0, 0)
     textLabel.BackgroundTransparency = 1
@@ -2183,7 +2176,7 @@ freezeTab:CreateButton({
     textLabel.TextXAlignment = Enum.TextXAlignment.Left
     textLabel.Parent = frame2
 
-    local textButton = Instance.new("TextButton")
+    textButton = Instance.new("TextButton")
     textButton.Size = UDim2.new(0, 40, 0, 40)
     textButton.Position = UDim2.new(1, -42, 0.5, -20)
     textButton.BackgroundColor3 = Color3.fromRGB(160, 25, 25)
@@ -2196,7 +2189,7 @@ freezeTab:CreateButton({
     Instance.new("UICorner", textButton).CornerRadius = UDim.new(0, 6)
     textButton.MouseButton1Click:Connect(function() combinedAutoToolsGUI:Destroy() end)
 
-    local scrollingFrame = Instance.new("ScrollingFrame")
+    scrollingFrame = Instance.new("ScrollingFrame")
     scrollingFrame.Size = UDim2.new(1, -4, 1, -50)
     scrollingFrame.Position = UDim2.new(0, 2, 0, 45)
     scrollingFrame.BackgroundColor3 = Color3.fromRGB(28, 18, 18)
@@ -2208,21 +2201,21 @@ freezeTab:CreateButton({
     scrollingFrame.AutomaticCanvasSize = Enum.AutomaticSize.Y
     scrollingFrame.Parent = frame
     Instance.new("UICorner", scrollingFrame).CornerRadius = UDim.new(0, 4)
-    local instance6 = Instance.new("UIPadding", scrollingFrame)
+    instance6 = Instance.new("UIPadding", scrollingFrame)
     instance6.PaddingLeft = UDim.new(0, 10)
     instance6.PaddingRight = UDim.new(0, 10)
     instance6.PaddingTop = UDim.new(0, 10)
     instance6.PaddingBottom = UDim.new(0, 10)
     Instance.new("UIListLayout", scrollingFrame).Padding = UDim.new(0, 8)
 
-    local function makeTextLabel3(scrollingFrame2, text5)
-      local frame3 = Instance.new("Frame")
+    function makeTextLabel3(scrollingFrame2, text5)
+      frame3 = Instance.new("Frame")
       frame3.Size = UDim2.new(1, 0, 0, 26)
       frame3.BackgroundColor3 = Color3.fromRGB(220, 50, 50)
       frame3.BackgroundTransparency = 0.6
       frame3.Parent = scrollingFrame2
       Instance.new("UICorner", frame3).CornerRadius = UDim.new(0, 6)
-      local textLabel2 = Instance.new("TextLabel")
+      textLabel2 = Instance.new("TextLabel")
       textLabel2.Size = UDim2.new(1, -8, 1, 0)
       textLabel2.Position = UDim2.new(0, 8, 0, 0)
       textLabel2.BackgroundTransparency = 1
@@ -2234,14 +2227,14 @@ freezeTab:CreateButton({
       textLabel2.Parent = frame3
     end
 
-    local function makeTextButton(scrollingFrame3, text6, p10, p11, p12)
-      local frame4 = Instance.new("Frame")
+    function makeTextButton(scrollingFrame3, text6, p10, p11, p12)
+      frame4 = Instance.new("Frame")
       frame4.Size = UDim2.new(1, 0, 0, 32)
       frame4.BackgroundColor3 = Color3.fromRGB(55, 35, 35)
       frame4.Parent = scrollingFrame3
       Instance.new("UICorner", frame4).CornerRadius = UDim.new(0, 6)
-      local v41 = f11(p10, p11)
-      local textLabel3 = Instance.new("TextLabel")
+      v41 = f11(p10, p11)
+      textLabel3 = Instance.new("TextLabel")
       textLabel3.Size = UDim2.new(0.6, 0, 1, 0)
       textLabel3.Position = UDim2.new(0, 10, 0, 0)
       textLabel3.BackgroundTransparency = 1
@@ -2251,7 +2244,7 @@ freezeTab:CreateButton({
       textLabel3.Font = Enum.Font.Gotham
       textLabel3.TextXAlignment = Enum.TextXAlignment.Left
       textLabel3.Parent = frame4
-      local textButton2 = Instance.new("TextButton")
+      textButton2 = Instance.new("TextButton")
       textButton2.Size = UDim2.new(0, 56, 0, 24)
       textButton2.Position = UDim2.new(1, -62, 0.5, -12)
       textButton2.BackgroundColor3 = v41 and Color3.fromRGB(220, 50, 50) or Color3.fromRGB(80, 60, 60)
@@ -2270,13 +2263,13 @@ freezeTab:CreateButton({
       end)
     end
 
-    local function makeTextLabel4(scrollingFrame4, text7, text8, placeholderText)
-      local frame5 = Instance.new("Frame")
+    function makeTextLabel4(scrollingFrame4, text7, text8, placeholderText)
+      frame5 = Instance.new("Frame")
       frame5.Size = UDim2.new(1, 0, 0, 50)
       frame5.BackgroundColor3 = Color3.fromRGB(55, 35, 35)
       frame5.Parent = scrollingFrame4
       Instance.new("UICorner", frame5).CornerRadius = UDim.new(0, 6)
-      local textLabel4 = Instance.new("TextLabel")
+      textLabel4 = Instance.new("TextLabel")
       textLabel4.Size = UDim2.new(1, -12, 0, 18)
       textLabel4.Position = UDim2.new(0, 8, 0, 4)
       textLabel4.BackgroundTransparency = 1
@@ -2286,7 +2279,7 @@ freezeTab:CreateButton({
       textLabel4.Font = Enum.Font.Gotham
       textLabel4.TextXAlignment = Enum.TextXAlignment.Left
       textLabel4.Parent = frame5
-      local textBox = Instance.new("TextBox")
+      textBox = Instance.new("TextBox")
       textBox.Size = UDim2.new(1, -12, 0, 22)
       textBox.Position = UDim2.new(0, 6, 0, 24)
       textBox.BackgroundColor3 = Color3.fromRGB(40, 25, 25)
@@ -2302,8 +2295,8 @@ freezeTab:CreateButton({
       textBox.FocusLost:Connect(function() f12(text8, textBox.Text) end)
     end
 
-    local function makeTextLabel5(scrollingFrame5, text9, color)
-      local textLabel5 = Instance.new("TextLabel")
+    function makeTextLabel5(scrollingFrame5, text9, color)
+      textLabel5 = Instance.new("TextLabel")
       textLabel5.Size = UDim2.new(1, 0, 0, 18)
       textLabel5.BackgroundTransparency = 1
       textLabel5.Text = text9
@@ -2359,10 +2352,10 @@ freezeTab:CreateButton({
 --═══════════════════════════════════════════════════════════════════
 -- ANIMATION CHANGER & HITBACK
 --═══════════════════════════════════════════════════════════════════
-local function makeTextButton2()
-  local localPlayer5 = players.LocalPlayer
-  local playerGui = localPlayer5:WaitForChild("PlayerGui")
-  local list5 = {
+function makeTextButton2()
+  localPlayer5 = players.LocalPlayer
+  playerGui = localPlayer5:WaitForChild("PlayerGui")
+  list5 = {
     {"Astronaut", "891621366", "891633237", "891636393", "891636393", "891627522", "891617961", "891609353", "891639666", "891663592"},
     {"Bubbly", "910004836", "910009958", "910034870", "910025107", "910016857", "910001910", "909997997", "910028158", "910030921"},
     {"Cartoony", "742637151", "742638445", "742640026", "742638842", "742637942", "742637544", "742636889", "742639220", "742639812"},
@@ -2382,26 +2375,26 @@ local function makeTextButton2()
     {"Zombie", "616161997", "616160636", "616168032", "616163682", "616158929", "616157476", "616156119", "616165109", "616166655"},
   }
 
-  local animationHub = playerGui:FindFirstChild("AnimationHub")
+  animationHub = playerGui:FindFirstChild("AnimationHub")
   if animationHub then animationHub:Destroy() end
 
-  local animationHub2 = Instance.new("ScreenGui")
+  animationHub2 = Instance.new("ScreenGui")
   animationHub2.Name = "AnimationHub"
   animationHub2.ResetOnSpawn = false
   animationHub2.DisplayOrder = 20
   animationHub2.Parent = playerGui
 
-  local frame7 = Instance.new("Frame")
+  frame7 = Instance.new("Frame")
   frame7.Size = UDim2.fromOffset(290, 390)
   frame7.Position = UDim2.new(0.5, -145, 0.5, -195)
   frame7.BackgroundColor3 = Color3.fromRGB(25, 18, 18)
   frame7.BorderSizePixel = 0
   frame7.Parent = animationHub2
   Instance.new("UICorner", frame7).CornerRadius = UDim.new(0, 10)
-  local stroke7 = Instance.new("UIStroke", frame7)
+  stroke7 = Instance.new("UIStroke", frame7)
   stroke7.Color = Color3.fromRGB(220, 50, 50)
 
-  local frame8 = Instance.new("Frame")
+  frame8 = Instance.new("Frame")
   frame8.Size = UDim2.new(1, 0, 0, 42)
   frame8.BackgroundColor3 = Color3.fromRGB(55, 30, 30)
   frame8.BorderSizePixel = 0
@@ -2409,7 +2402,7 @@ local function makeTextButton2()
   frame8.Parent = frame7
   Instance.new("UICorner", frame8).CornerRadius = UDim.new(0, 10)
 
-  local textLabel9 = Instance.new("TextLabel")
+  textLabel9 = Instance.new("TextLabel")
   textLabel9.Size = UDim2.new(1, -48, 1, 0)
   textLabel9.Position = UDim2.fromOffset(12, 0)
   textLabel9.BackgroundTransparency = 1
@@ -2420,7 +2413,7 @@ local function makeTextButton2()
   textLabel9.TextXAlignment = Enum.TextXAlignment.Left
   textLabel9.Parent = frame8
 
-  local textButton3 = Instance.new("TextButton")
+  textButton3 = Instance.new("TextButton")
   textButton3.Size = UDim2.fromOffset(30, 28)
   textButton3.Position = UDim2.new(1, -36, 0, 7)
   textButton3.BackgroundColor3 = Color3.fromRGB(120, 40, 50)
@@ -2432,7 +2425,7 @@ local function makeTextButton2()
   Instance.new("UICorner", textButton3).CornerRadius = UDim.new(0, 6)
   textButton3.Activated:Connect(function() animationHub2:Destroy() end)
 
-  local textBox2 = Instance.new("TextBox")
+  textBox2 = Instance.new("TextBox")
   textBox2.Position = UDim2.fromOffset(10, 52)
   textBox2.Size = UDim2.new(1, -20, 0, 34)
   textBox2.BackgroundColor3 = Color3.fromRGB(45, 30, 30)
@@ -2447,7 +2440,7 @@ local function makeTextButton2()
   textBox2.Parent = frame7
   Instance.new("UICorner", textBox2).CornerRadius = UDim.new(0, 7)
 
-  local scrollingFrame7 = Instance.new("ScrollingFrame")
+  scrollingFrame7 = Instance.new("ScrollingFrame")
   scrollingFrame7.Position = UDim2.fromOffset(10, 96)
   scrollingFrame7.Size = UDim2.new(1, -20, 1, -132)
   scrollingFrame7.BackgroundTransparency = 1
@@ -2457,12 +2450,12 @@ local function makeTextButton2()
   scrollingFrame7.CanvasSize = UDim2.new()
   scrollingFrame7.Parent = frame7
 
-  local uiListLayout = Instance.new("UIListLayout")
+  uiListLayout = Instance.new("UIListLayout")
   uiListLayout.Padding = UDim.new(0, 6)
   uiListLayout.SortOrder = Enum.SortOrder.LayoutOrder
   uiListLayout.Parent = scrollingFrame7
 
-  local textLabel10 = Instance.new("TextLabel")
+  textLabel10 = Instance.new("TextLabel")
   textLabel10.Position = UDim2.new(0, 10, 1, -29)
   textLabel10.Size = UDim2.new(1, -20, 0, 19)
   textLabel10.BackgroundTransparency = 1
@@ -2473,8 +2466,8 @@ local function makeTextButton2()
   textLabel10.TextXAlignment = Enum.TextXAlignment.Left
   textLabel10.Parent = frame7
 
-  local function getFindFirstChild(animate, list6)
-    local findFirstChild2 = animate
+  function getFindFirstChild(animate, list6)
+    findFirstChild2 = animate
     for _, value62 in ipairs(list6) do
       findFirstChild2 = findFirstChild2:FindFirstChild(value62)
       if not findFirstChild2 then return nil end
@@ -2483,30 +2476,30 @@ local function makeTextButton2()
     return nil
   end
 
-  local map5 = {
+  map5 = {
     [4] = { "walk", "WalkAnim" }, [5] = { "run", "RunAnim" },
     [6] = { "jump", "JumpAnim" }, [7] = { "fall", "FallAnim" },
     [8] = { "climb", "ClimbAnim" }, [9] = { "swim", "Swim" },
     [10] = { "swimidle", "SwimIdle" },
   }
 
-  local function f41(text11)
-    local character9 = localPlayer5.Character
+  function f41(text11)
+    character9 = localPlayer5.Character
     if not character9 then textLabel10.Text = "Character not loaded"; return end
-    local humanoid8 = character9:FindFirstChildOfClass("Humanoid")
-    local v53 = not humanoid8
-    local animate2 = character9:FindFirstChild("Animate")
+    humanoid8 = character9:FindFirstChildOfClass("Humanoid")
+    v53 = not humanoid8
+    animate2 = character9:FindFirstChild("Animate")
     if v53 or not animate2 then textLabel10.Text = "Animate script not found"; return end
     if humanoid8.RigType ~= Enum.HumanoidRigType.R15 then textLabel10.Text = "R15 avatar required"; return end
-    local animator2 = humanoid8:FindFirstChildOfClass("Animator")
+    animator2 = humanoid8:FindFirstChildOfClass("Animator")
     if animator2 then
       for _, value63 in ipairs(animator2:GetPlayingAnimationTracks()) do value63:Stop(0) end
     end
-    local count = 0
-    local idle = animate2:FindFirstChild("idle")
+    count = 0
+    idle = animate2:FindFirstChild("idle")
     if idle then
-      local animation1 = idle:FindFirstChild("Animation1")
-      local animation2 = idle:FindFirstChild("Animation2")
+      animation1 = idle:FindFirstChild("Animation1")
+      animation2 = idle:FindFirstChild("Animation2")
       if animation1 and animation1:IsA("Animation") then
         animation1.AnimationId = "rbxassetid://" .. text11[2]; count = count + 1
       end
@@ -2515,22 +2508,22 @@ local function makeTextButton2()
       end
     end
     for key10, value64 in pairs(map5) do
-      local findFirstChild3 = getFindFirstChild(animate2, value64)
+      findFirstChild3 = getFindFirstChild(animate2, value64)
       if findFirstChild3 then
         findFirstChild3.AnimationId = "rbxassetid://" .. text11[key10]
         count = count + 1
       end
     end
-    local enabled = animate2.Enabled
+    enabled = animate2.Enabled
     animate2.Enabled = false
     task.wait(0.15)
     if animate2.Parent then animate2.Enabled = enabled end
     textLabel10.Text = text11[1] .. " applied (" .. count .. " slots)"
   end
 
-  local v54 = {}
+  v54 = {}
   for index, value65 in ipairs(list5) do
-    local frame9 = Instance.new("Frame")
+    frame9 = Instance.new("Frame")
     frame9.Name = value65[1]
     frame9.Size = UDim2.new(1, -4, 0, 52)
     frame9.BackgroundColor3 = Color3.fromRGB(45, 28, 28)
@@ -2539,7 +2532,7 @@ local function makeTextButton2()
     frame9.Parent = scrollingFrame7
     Instance.new("UICorner", frame9).CornerRadius = UDim.new(0, 7)
 
-    local textLabel11 = Instance.new("TextLabel")
+    textLabel11 = Instance.new("TextLabel")
     textLabel11.Position = UDim2.fromOffset(10, 0)
     textLabel11.Size = UDim2.new(1, -88, 1, 0)
     textLabel11.BackgroundTransparency = 1
@@ -2550,7 +2543,7 @@ local function makeTextButton2()
     textLabel11.TextXAlignment = Enum.TextXAlignment.Left
     textLabel11.Parent = frame9
 
-    local textButton4 = Instance.new("TextButton")
+    textButton4 = Instance.new("TextButton")
     textButton4.Size = UDim2.fromOffset(64, 29)
     textButton4.Position = UDim2.new(1, -72, 0.5, -14)
     textButton4.BackgroundColor3 = Color3.fromRGB(220, 50, 50)
@@ -2565,18 +2558,17 @@ local function makeTextButton2()
   end
 
   textBox2:GetPropertyChangedSignal("Text"):Connect(function()
-    local lower6 = string.lower(textBox2.Text)
-    local count2 = 0
+    lower6 = string.lower(textBox2.Text)
+    count2 = 0
     for index2, value66 in ipairs(list5) do
-      local visible = string.find(string.lower(value66[1]), lower6, 1, true) ~= nil
+      visible = string.find(string.lower(value66[1]), lower6, 1, true) ~= nil
       v54[index2].Visible = visible
       if visible then count2 = count2 + 1 end
     end
     textLabel10.Text = count2 .. " packs found"
   end)
 
-  local flag10 = false
-  local position3, position4
+  flag10 = false
   frame8.InputBegan:Connect(function(input2)
     if input2.UserInputType == Enum.UserInputType.MouseButton1
       or input2.UserInputType == Enum.UserInputType.Touch then
@@ -2588,7 +2580,7 @@ local function makeTextButton2()
       end)
     end
   end)
-  local connect3
+  connect3 = nil
   connect3 = userInputService.InputChanged:Connect(function(input3)
     if not animationHub2.Parent then
       if connect3 then connect3:Disconnect() end
@@ -2596,7 +2588,7 @@ local function makeTextButton2()
     end
     if flag10 and (input3.UserInputType == Enum.UserInputType.MouseMovement
       or input3.UserInputType == Enum.UserInputType.Touch) then
-      local v55 = input3.Position - position3
+      v55 = input3.Position - position3
       frame7.Position = UDim2.new(
         position4.X.Scale, position4.X.Offset + v55.X,
         position4.Y.Scale, position4.Y.Offset + v55.Y
@@ -2608,26 +2600,29 @@ local function makeTextButton2()
   end)
 end
 
-local flag11 = true
-local map6 = {}
-local instance8, connect4, connect5, connect6
+flag11 = true
+map6 = {}
+instance8 = nil
+connect4 = nil
+connect5 = nil
+connect6 = nil
 
-local function makeTextButton3()
+function makeTextButton3()
   if instance8 and instance8.Parent then
     instance8.Enabled = true
-    local mainFrame2 = instance8:FindFirstChild("MainFrame")
+    mainFrame2 = instance8:FindFirstChild("MainFrame")
     if mainFrame2 then mainFrame2.Visible = true end
     return
   end
 
-  local TFKHitBack = Instance.new("ScreenGui")
+  TFKHitBack = Instance.new("ScreenGui")
   TFKHitBack.Name = "TFKHitBack"
   TFKHitBack.ResetOnSpawn = false
   TFKHitBack.DisplayOrder = 20
   TFKHitBack.Parent = localPlayer:WaitForChild("PlayerGui")
   instance8 = TFKHitBack
 
-  local mainFrame3 = Instance.new("Frame")
+  mainFrame3 = Instance.new("Frame")
   mainFrame3.Name = "MainFrame"
   mainFrame3.Size = UDim2.fromOffset(290, 285)
   mainFrame3.Position = UDim2.new(0, 25, 0.35, 0)
@@ -2638,13 +2633,13 @@ local function makeTextButton3()
   mainFrame3.Parent = TFKHitBack
   Instance.new("UICorner", mainFrame3).CornerRadius = UDim.new(0, 10)
 
-  local uiStroke3 = Instance.new("UIStroke")
+  uiStroke3 = Instance.new("UIStroke")
   uiStroke3.Color = Color3.fromRGB(220, 50, 50)
   uiStroke3.Thickness = 1.5
   uiStroke3.Parent = mainFrame3
 
-  local function makeTextLabel8(text12, p22, p23)
-    local textLabel12 = Instance.new("TextLabel")
+  function makeTextLabel8(text12, p22, p23)
+    textLabel12 = Instance.new("TextLabel")
     textLabel12.Position = UDim2.fromOffset(12, p22)
     textLabel12.Size = UDim2.new(1, -24, 0, p23)
     textLabel12.BackgroundTransparency = 1
@@ -2658,8 +2653,8 @@ local function makeTextButton3()
     return textLabel12
   end
 
-  local function makeTextButton4(text13, p24)
-    local textButton5 = Instance.new("TextButton")
+  function makeTextButton4(text13, p24)
+    textButton5 = Instance.new("TextButton")
     textButton5.Position = UDim2.fromOffset(12, p24)
     textButton5.Size = UDim2.new(1, -24, 0, 32)
     textButton5.BackgroundColor3 = Color3.fromRGB(55, 35, 35)
@@ -2673,12 +2668,12 @@ local function makeTextButton3()
   end
 
   makeTextLabel8("TFK HUB | HITBACK", 10, 25)
-  local textLabel13 = makeTextLabel8("Status: ON", 40, 20)
-  local textLabel14 = makeTextLabel8("Health: --", 62, 20)
-  local textLabel15 = makeTextLabel8("Damage monitor: READY", 84, 20)
-  local textButton6 = makeTextButton4("HitBack Monitor: ON / OFF", 112)
+  textLabel13 = makeTextLabel8("Status: ON", 40, 20)
+  textLabel14 = makeTextLabel8("Health: --", 62, 20)
+  textLabel15 = makeTextLabel8("Damage monitor: READY", 84, 20)
+  textButton6 = makeTextButton4("HitBack Monitor: ON / OFF", 112)
 
-  local textBox3 = Instance.new("TextBox")
+  textBox3 = Instance.new("TextBox")
   textBox3.Position = UDim2.fromOffset(12, 153)
   textBox3.Size = UDim2.new(1, -24, 0, 30)
   textBox3.BackgroundColor3 = Color3.fromRGB(40, 25, 25)
@@ -2691,12 +2686,12 @@ local function makeTextButton3()
   textBox3.Parent = mainFrame3
   Instance.new("UICorner", textBox3).CornerRadius = UDim.new(0, 6)
 
-  local textButton7 = makeTextButton4("Whitelist hinzufügen", 191)
-  local textButton8 = makeTextButton4("Whitelist entfernen", 229)
-  local textLabel16 = makeTextLabel8("Whitelist: leer", 263, 18)
+  textButton7 = makeTextButton4("Whitelist hinzufügen", 191)
+  textButton8 = makeTextButton4("Whitelist entfernen", 229)
+  textLabel16 = makeTextLabel8("Whitelist: leer", 263, 18)
 
-  local function f42(text14)
-    local lower7 = string.lower(text14 or "")
+  function f42(text14)
+    lower7 = string.lower(text14 or "")
     for _, value67 in ipairs(players:GetPlayers()) do
       if string.lower(value67.Name) == lower7 or string.lower(value67.DisplayName) == lower7 then
         return value67
@@ -2705,7 +2700,7 @@ local function makeTextButton3()
     return nil
   end
 
-  local function f43()
+  function f43()
     local list7 = {}
     for _, value68 in pairs(map6) do table.insert(list7, value68) end
     table.sort(list7)
@@ -2713,7 +2708,7 @@ local function makeTextButton3()
   end
 
   textButton7.Activated:Connect(function()
-    local v56 = f42(textBox3.Text)
+    v56 = f42(textBox3.Text)
     if not v56 then textLabel13.Text = "Spieler nicht gefunden"; return end
     map6[v56.UserId] = v56.Name
     f43()
@@ -2721,20 +2716,20 @@ local function makeTextButton3()
   end)
 
   textButton8.Activated:Connect(function()
-    local v57 = f42(textBox3.Text)
+    v57 = f42(textBox3.Text)
     if not v57 then textLabel13.Text = "Spieler nicht gefunden"; return end
     map6[v57.UserId] = nil
     f43()
     textLabel13.Text = v57.Name .. " entfernt"
   end)
 
-  local function f44(instance9)
+  function f44(instance9)
     if connect4 then connect4:Disconnect(); connect4 = nil end
-    local humanoid9 = instance9:WaitForChild("Humanoid")
-    local health2 = humanoid9.Health
+    humanoid9 = instance9:WaitForChild("Humanoid")
+    health2 = humanoid9.Health
     textLabel14.Text = "Health: " .. math.floor(health2)
     connect4 = humanoid9.HealthChanged:Connect(function(text15)
-      local v58 = text15 < health2
+      v58 = text15 < health2
       health2 = text15
       textLabel14.Text = "Health: " .. math.floor(text15)
       if v58 and flag11 then
@@ -2768,12 +2763,12 @@ local function makeTextButton3()
   end)
 end
 
-local tab4 = window:CreateTab("Animation Changer and Hitback", "person-standing")
+tab4 = window:CreateTab("Animation Changer and Hitback", "person-standing")
 tab4:CreateSection("Animation Packs")
 tab4:CreateButton({
   Name = "Open Animation Changer GUI",
   Callback = function()
-    local ok5, result5 = pcall(makeTextButton2)
+    ok5, result5 = pcall(makeTextButton2)
     if not ok5 then
       warn("TFK Animation Changer GUI failed:", result5)
       result2:Notify({ Title = "Animation Changer", Content = "Could not open GUI.", Duration = 4 })
@@ -2784,7 +2779,7 @@ tab4:CreateSection("HitBack")
 tab4:CreateButton({
   Name = "Open HitBack GUI",
   Callback = function()
-    local ok6, result6 = pcall(makeTextButton3)
+    ok6, result6 = pcall(makeTextButton3)
     if not ok6 then
       warn("[TFK HUB] HitBack GUI failed:", result6)
       result2:Notify({ Title = "HitBack GUI", Content = "Could not open GUI.", Duration = 4 })
@@ -2795,7 +2790,7 @@ tab4:CreateButton({
 --═══════════════════════════════════════════════════════════════════
 -- INVISIBILITIES
 --═══════════════════════════════════════════════════════════════════
-local invisibilitiesTab = window:CreateTab("Invisibilities", nil)
+invisibilitiesTab = window:CreateTab("Invisibilities", nil)
 invisibilitiesTab:CreateSection("Orbit Scripts")
 invisibilitiesTab:CreateButton({
   Name = "Closest Player Orbit GUI",
@@ -2807,8 +2802,7 @@ invisibilitiesTab:CreateButton({
 })
 
 invisibilitiesTab:CreateSection("Death TP & No Slow")
-local lastDeathPos, deathTpEnabled
-local connect6b
+connect6b = nil
 ToggleWithKeybind(invisibilitiesTab, {
   Name = "Death TP", CurrentValue = false,
   Callback = function(v)
@@ -2821,9 +2815,9 @@ ToggleWithKeybind(invisibilitiesTab, {
   Callback = function(v)
     if v then
       connect6b = runService.Heartbeat:Connect(function()
-        local c = localPlayer.Character
-        local h = c and c:FindFirstChildOfClass("Humanoid")
-        if h and h.WalkSpeed < 16 then h.WalkSpeed = 16 end
+        character14 = localPlayer.Character
+        humanoid7 = character14 and character14:FindFirstChildOfClass("Humanoid")
+        if humanoid7 and humanoid7.WalkSpeed < 16 then humanoid7.WalkSpeed = 16 end
       end)
     elseif connect6b then
       connect6b:Disconnect()
@@ -2833,31 +2827,13 @@ ToggleWithKeybind(invisibilitiesTab, {
 })
 
 --═══════════════════════════════════════════════════════════════════
--- KEYBINDS HELP TAB
+-- COMMANDS
 --═══════════════════════════════════════════════════════════════════
-local keybindsTab = window:CreateTab("Keybind Info", nil)
-keybindsTab:CreateSection("How to use")
-keybindsTab:CreateParagraph({
-  Title = "Custom Keybinds",
-  Content = "Every toggle has a KEYBIND box below it. Type ANY key name into it (Q, E, F, Shift, Space, 1, 2, Tab, etc) and pressing that key will turn the switch ON/OFF.",
-})
-keybindsTab:CreateParagraph({
-  Title = "Supported Keys",
-  Content = "Letters (A-Z), Numbers (0-9), Shift, Ctrl, Alt, Space, Tab, Up, Down, Left, Right, Enter, Escape, F1-F12",
-})
-keybindsTab:CreateParagraph({
-  Title = "Clear Keybind",
-  Content = "Clear the text in the keybind box and press Enter - keybind removed.",
-})
+commandsTab = window:CreateTab("Commands", nil)
+v29 = players.LocalPlayer
+giveCommands = false
 
---═══════════════════════════════════════════════════════════════════
--- COMMANDS TAB
---═══════════════════════════════════════════════════════════════════
-local commandsTab = window:CreateTab("Commands", nil)
-local v29 = players.LocalPlayer
-local giveCommands = false
-
-local function f18c()
+function f18c()
   local list3 = {}
   for _, value31 in ipairs(players:GetPlayers()) do
     if value31 ~= v29 then table.insert(list3, value31.Name) end
@@ -2866,24 +2842,25 @@ local function f18c()
   return list3
 end
 
-local flag8c = false
-local flag9c = false
-local instance10, connect9
+flag8c = false
+flag9c = false
+instance10 = nil
+connect9 = nil
 
-local function f19c()
+function f19c()
   if connect9 then connect9:Disconnect(); connect9 = nil end
   flag8c = false
   instance10 = nil
 end
 
-local function getRbxGeneral()
+function getRbxGeneral()
   return textChatService:FindFirstChild("TextChannels")
     and textChatService.TextChannels:FindFirstChild("RBXGeneral")
 end
 
-local flag10c = false
-local connect10
-local function f20c()
+flag10c = false
+connect10 = nil
+function f20c()
   if connect9 then connect9:Disconnect(); connect9 = nil end
   flag8c = false
   instance10 = nil
@@ -2894,22 +2871,22 @@ local function f20c()
       if connect10 then connect10:Disconnect() end
       return
     end
-    local character15 = v29.Character
+    character15 = v29.Character
     if not character15 then return end
-    local humanoidRootPart13 = character15:FindFirstChild("HumanoidRootPart")
+    humanoidRootPart13 = character15:FindFirstChild("HumanoidRootPart")
     if not humanoidRootPart13 then return end
     humanoidRootPart13.CFrame = CFrame.new(52, 20, 24)
     task.wait(0.01)
   end)
 end
 
-local function f21c(p16)
-  local rbxGeneral3 = getRbxGeneral()
+function f21c(p16)
+  rbxGeneral3 = getRbxGeneral()
   if rbxGeneral3 then rbxGeneral3:SendAsync(p16) end
 end
 
-local function f22c(text4)
-  local lower = text4:lower()
+function f22c(text4)
+  lower = text4:lower()
   for _, value32 in ipairs(players:GetPlayers()) do
     if value32 ~= v29 then
       if value32.Name:lower():sub(1, #lower) == lower then return value32 end
@@ -2921,14 +2898,14 @@ local function f22c(text4)
   return nil
 end
 
-local function f23c()
+function f23c()
   if connect10 then connect10:Disconnect(); connect10 = nil end
   flag10c = false
 end
 
-local function f24c(p17)
+function f24c(p17)
   f23c()
-  local v30 = not p17
+  v30 = not p17
   f19c()
   if v30 or not p17.Character then return false end
   flag8c = true
@@ -2939,33 +2916,33 @@ local function f24c(p17)
       return
     end
     if not instance10 or not instance10.Parent then f19c(); return end
-    local character16 = instance10.Character
+    character16 = instance10.Character
     if not character16 then return end
-    local humanoid8 = character16:FindFirstChild("Humanoid")
+    humanoid8 = character16:FindFirstChild("Humanoid")
     if humanoid8 and humanoid8.Health <= 0 then
-      local character17 = v29.Character
+      character17 = v29.Character
       if character17 then
-        local humanoidRootPart14 = character17:FindFirstChild("HumanoidRootPart")
+        humanoidRootPart14 = character17:FindFirstChild("HumanoidRootPart")
         if humanoidRootPart14 then humanoidRootPart14.CFrame = CFrame.new(52, 20, 24) end
       end
       return
     end
-    local humanoidRootPart15 = character16:FindFirstChild("HumanoidRootPart")
+    humanoidRootPart15 = character16:FindFirstChild("HumanoidRootPart")
     if not humanoidRootPart15 then return end
-    local character18 = v29.Character
+    character18 = v29.Character
     if not character18 then return end
-    local humanoidRootPart16 = character18:FindFirstChild("HumanoidRootPart")
+    humanoidRootPart16 = character18:FindFirstChild("HumanoidRootPart")
     if not humanoidRootPart16 then return end
-    local position5 = humanoidRootPart15.Position
+    position5 = humanoidRootPart15.Position
     humanoidRootPart16.CFrame = CFrame.new(position5)
     task.wait(0.01)
   end)
   return true
 end
 
-local function f25c(gsub, findFirstChild2)
+function f25c(gsub, findFirstChild2)
   if not gsub or gsub == "" then return end
-  local v31 = f22c(gsub)
+  v31 = f22c(gsub)
   if not v31 then f21c("[-] Player not found: " .. gsub); return end
   if flag8c and instance10 then f21c("[-] Killing another user currently"); return end
   f23c()
@@ -2973,26 +2950,26 @@ local function f25c(gsub, findFirstChild2)
   else f21c("[-] Failed to kill " .. v31.Name) end
 end
 
-local function f26c()
+function f26c()
   if flag8c and instance10 then
-    local name = instance10.Name
+    name = instance10.Name
     f19c()
     f21c("[+] Stopped Killing " .. name)
   end
   f20c()
 end
 
-local after
-local function f27c()
+after = nil
+function f27c()
   if flag9c then return end
   flag9c = true
   f23c()
-  local v32 = flag8c
-  local instance11 = instance10
+  v32 = flag8c
+  instance11 = instance10
   f19c()
-  local character19 = v29.Character
+  character19 = v29.Character
   if character19 then
-    local humanoidRootPart17 = character19:FindFirstChild("HumanoidRootPart")
+    humanoidRootPart17 = character19:FindFirstChild("HumanoidRootPart")
     if humanoidRootPart17 then humanoidRootPart17.CFrame = CFrame.new(52, 20, 24) end
   end
   f21c("[] Fixing Bot")
@@ -3004,18 +2981,18 @@ local function f27c()
   end)
 end
 
-local connect11
-local function f28c()
+connect11 = nil
+function f28c()
   if connect11 then connect11:Disconnect(); connect11 = nil end
 end
 
-local findFirstChild3
-local function f29c()
+findFirstChild3 = nil
+function f29c()
   if connect11 then connect11:Disconnect() end
   if not findFirstChild3 then return end
   connect11 = textChatService.MessageReceived:Connect(function(p18)
     if p18.TextSource and p18.TextSource.Name == findFirstChild3.Name then
-      local text5 = p18.Text
+      text5 = p18.Text
       if text5:lower():match("^%.kill") then
         f25c(text5:lower():gsub("%.kill", ""):gsub("^%s+", ""), findFirstChild3)
       end
@@ -3025,14 +3002,14 @@ local function f29c()
   end)
 end
 
-local dropdown = commandsTab:CreateDropdown({
+dropdown = commandsTab:CreateDropdown({
   Name = "Select User to Monitor",
   Options = f18c(),
   CurrentOption = "",
   Multiple = false,
   Flag = "CommandUser",
   Callback = function(value33)
-    local v33 = value33[1]
+    v33 = value33[1]
     if v33 and v33 ~= "No Players" then
       findFirstChild3 = players:FindFirstChild(v33)
       result2:Notify({ Title = "User Selected", Content = "Monitoring: " .. v33, Duration = 2 })
@@ -3041,7 +3018,7 @@ local dropdown = commandsTab:CreateDropdown({
   end,
 })
 
-local v34 = f18c()
+v34 = f18c()
 if #v34 > 0 and v34[1] ~= "No Players" then
   dropdown:Set({ v34[1] })
   findFirstChild3 = players:FindFirstChild(v34[1])
@@ -3050,7 +3027,7 @@ end
 commandsTab:CreateButton({
   Name = "Refresh Players",
   Callback = function()
-    local v35 = f18c()
+    v35 = f18c()
     dropdown:Set(v35)
     if #v35 > 0 and v35[1] ~= "No Players" then
       dropdown:Set({ v35[1] })
@@ -3065,7 +3042,7 @@ commandsTab:CreateButton({
   end,
 })
 
-local giveCommandsToggle = commandsTab:CreateToggle({
+giveCommandsToggle = commandsTab:CreateToggle({
   Name = "Give Commands",
   CurrentValue = false,
   Flag = "GiveCommands",
@@ -3087,21 +3064,21 @@ local giveCommandsToggle = commandsTab:CreateToggle({
   end,
 })
 
-local flag11c = false
-local jumpDelay = 0.1
-local function f30c()
-  local character20 = players.LocalPlayer.Character
+flag11c = false
+jumpDelay = 0.1
+function f30c()
+  character20 = players.LocalPlayer.Character
   if character20 then
-    local humanoid9 = character20:FindFirstChild("Humanoid")
+    humanoid9 = character20:FindFirstChild("Humanoid")
     if humanoid9 and humanoid9.Sit == false then
       humanoid9:ChangeState(Enum.HumanoidStateType.Jumping)
     end
   end
 end
 
-local f31c
-local v36
-local function f32c()
+f31c = nil
+v36 = nil
+function f32c()
   flag11c = not flag11c
   if flag11c then
     f31c()
@@ -3137,8 +3114,8 @@ commandsTab:CreateSlider({
 ToggleWithKeybind(commandsTab, {
   Name = "Super Jump", CurrentValue = false,
   Callback = function(v)
-    local char = localPlayer.Character
-    local hum = char and char:FindFirstChild("Humanoid")
+    char = localPlayer.Character
+    hum = char and char:FindFirstChild("Humanoid")
     if hum then hum.JumpPower = v and 80 or 50 end
   end,
 })
@@ -3150,16 +3127,29 @@ commandsTab:CreateParagraph({
   Content = "Enable PC Aura located in the Combat & Defense tab!",
 })
 commandsTab:CreateParagraph({
+  Title = "Status",
+  Content = "Select a user and enable 'Give Commands' to begin",
+})
+commandsTab:CreateParagraph({
   Title = "Available Commands",
   Content = [[
 .kill {user} - Kill a player (partial names work)
-.fix - Stop killing, teleport to 52,20,24 once, then resume killing
+.fix - Stop killing, teleport to 52,20,24 once, then resume killing after 1 second
 .stop - Stop killing and spam teleport to 52,20,24]],
+})
+commandsTab:CreateParagraph({
+  Title = "Examples",
+  Content = [[
+.kill alex
+.kill John
+.kill player123
+.fix
+.stop]],
 })
 
 players.PlayerAdded:Connect(function(player)
   task.wait(0.5)
-  local newList = f18c()
+  newList = f18c()
   if #newList > 0 and newList[1] ~= "No Players" and not findFirstChild3 then
     dropdown:Set({ newList[1] })
     findFirstChild3 = players:FindFirstChild(newList[1])
@@ -3177,7 +3167,7 @@ players.PlayerRemoving:Connect(function(player2)
       giveCommandsToggle:Set(false)
     end
     f19c(); f23c()
-    local newList = f18c()
+    newList = f18c()
     if #newList > 0 and newList[1] ~= "No Players" then
       dropdown:Set({ newList[1] })
       findFirstChild3 = players:FindFirstChild(newList[1])
@@ -3193,11 +3183,11 @@ end)
 --═══════════════════════════════════════════════════════════════════
 -- AUTO KILL
 --═══════════════════════════════════════════════════════════════════
-local autoKillTab = window:CreateTab("Auto Kill", nil)
-local v39 = players.LocalPlayer
-local v40 = false
+autoKillTab = window:CreateTab("Auto Kill", nil)
+v39 = players.LocalPlayer
+v40 = false
 
-local function f33c()
+function f33c()
   local list4 = {}
   for _, value38 in ipairs(players:GetPlayers()) do
     if value38 ~= v39 then table.insert(list4, value38.Name) end
@@ -3206,15 +3196,15 @@ local function f33c()
   return list4
 end
 
-local findFirstChild4
-local selectTargetDropdown = autoKillTab:CreateDropdown({
+findFirstChild4 = nil
+selectTargetDropdown = autoKillTab:CreateDropdown({
   Name = "Select Target",
   Options = f33c(),
   CurrentOption = "",
   Multiple = false,
   Flag = "TargetPlayer",
   Callback = function(value39)
-    local v41 = value39[1]
+    v41 = value39[1]
     if v41 and v41 ~= "No Players" then
       findFirstChild4 = players:FindFirstChild(v41)
       result2:Notify({ Title = "Target Selected", Content = "Target: " .. v41, Duration = 2 })
@@ -3222,7 +3212,7 @@ local selectTargetDropdown = autoKillTab:CreateDropdown({
   end,
 })
 
-local v42 = f33c()
+v42 = f33c()
 if #v42 > 0 and v42[1] ~= "No Players" then
   selectTargetDropdown:Set({ v42[1] })
   findFirstChild4 = players:FindFirstChild(v42[1])
@@ -3231,7 +3221,7 @@ end
 autoKillTab:CreateButton({
   Name = "Refresh Players",
   Callback = function()
-    local v43 = f33c()
+    v43 = f33c()
     selectTargetDropdown:Set(v43)
     if #v43 > 0 and v43[1] ~= "No Players" then
       selectTargetDropdown:Set({ v43[1] })
@@ -3244,8 +3234,8 @@ autoKillTab:CreateButton({
   end,
 })
 
-local connect12
-local toggleAK = ToggleWithKeybind(autoKillTab, {
+connect12 = nil
+toggleAK = ToggleWithKeybind(autoKillTab, {
   Name = "Start Auto Kill", CurrentValue = false,
   Callback = function(value40)
     v40 = value40
@@ -3273,16 +3263,16 @@ local toggleAK = ToggleWithKeybind(autoKillTab, {
           v40 = false
           return
         end
-        local character21 = findFirstChild4.Character
+        character21 = findFirstChild4.Character
         if not character21 then return end
-        local humanoidRootPart18 = character21:FindFirstChild("HumanoidRootPart")
+        humanoidRootPart18 = character21:FindFirstChild("HumanoidRootPart")
         if not humanoidRootPart18 then return end
-        local character22 = v39.Character
+        character22 = v39.Character
         if not character22 then return end
-        local humanoidRootPart19 = character22:FindFirstChild("HumanoidRootPart")
+        humanoidRootPart19 = character22:FindFirstChild("HumanoidRootPart")
         if not humanoidRootPart19 then return end
-        local position6 = humanoidRootPart18.Position
-        local vector2 = Vector3.new(0, 8, 0)
+        position6 = humanoidRootPart18.Position
+        vector2 = Vector3.new(0, 8, 0)
         humanoidRootPart19.CFrame = CFrame.new(position6 + vector2)
         task.wait(0.01)
       end)
@@ -3301,7 +3291,7 @@ autoKillTab:CreateParagraph({
 
 players.PlayerAdded:Connect(function(player3)
   task.wait(0.5)
-  local newList = f33c()
+  newList = f33c()
   if #newList > 0 and newList[1] ~= "No Players" and not findFirstChild4 then
     selectTargetDropdown:Set({ newList[1] })
     findFirstChild4 = players:FindFirstChild(newList[1])
@@ -3316,7 +3306,7 @@ players.PlayerRemoving:Connect(function(player4)
       toggleAK:Set(false)
       result2:Notify({ Title = "Target Left", Content = "Your target left the game", Duration = 2 })
     end
-    local newList = f33c()
+    newList = f33c()
     if #newList > 0 and newList[1] ~= "No Players" then
       selectTargetDropdown:Set({ newList[1] })
       findFirstChild4 = players:FindFirstChild(newList[1])
@@ -3327,48 +3317,48 @@ end)
 --═══════════════════════════════════════════════════════════════════
 -- BOT KILLER
 --═══════════════════════════════════════════════════════════════════
-local botKillerTab = window:CreateTab("Bot Killer")
-local v44 = players.LocalPlayer
-local flag12 = false
-local v45 = false
-local v46 = "T"
-local list5b = { -10000, -20000, -30000, -40000 }
+botKillerTab = window:CreateTab("Bot Killer")
+v44 = players.LocalPlayer
+flag12 = false
+v45 = false
+v46 = "T"
+list5b = { -10000, -20000, -30000, -40000 }
 
-local function f34c()
+function f34c()
   if flag12 then
     result2:Notify({ Title = "Error", Content = "Already teleporting!", Duration = 2 })
     return
   end
-  local character23 = v44.Character
+  character23 = v44.Character
   if not character23 then
     result2:Notify({ Title = "Error", Content = "No character found!", Duration = 2 })
     return
   end
-  local humanoidRootPart20 = character23:FindFirstChild("HumanoidRootPart")
+  humanoidRootPart20 = character23:FindFirstChild("HumanoidRootPart")
   if not humanoidRootPart20 then
     result2:Notify({ Title = "Error", Content = "No HumanoidRootPart!", Duration = 2 })
     return
   end
   flag12 = true
-  local position7 = humanoidRootPart20.Position
-  local cframe5 = humanoidRootPart20.CFrame
+  position7 = humanoidRootPart20.Position
+  cframe5 = humanoidRootPart20.CFrame
   for index, value41 in ipairs(list5b) do
-    local character24 = v44.Character
+    character24 = v44.Character
     if not character24 then break end
-    local humanoidRootPart21 = character24:FindFirstChild("HumanoidRootPart")
+    humanoidRootPart21 = character24:FindFirstChild("HumanoidRootPart")
     if not humanoidRootPart21 then break end
-    local new = Vector3.new
-    local x2 = position7.X
-    local y = position7.Y
-    local z2 = position7.Z
-    local v47b = new(x2, y + value41, z2)
+    new = Vector3.new
+    x2 = position7.X
+    y = position7.Y
+    z2 = position7.Z
+    v47b = new(x2, y + value41, z2)
     humanoidRootPart21.CFrame = CFrame.new(v47b)
     if index < #list5b then task.wait(0.75) end
   end
   task.wait(0.5)
-  local character25 = v44.Character
+  character25 = v44.Character
   if character25 then
-    local humanoidRootPart22 = character25:FindFirstChild("HumanoidRootPart")
+    humanoidRootPart22 = character25:FindFirstChild("HumanoidRootPart")
     if humanoidRootPart22 then
       humanoidRootPart22.CFrame = cframe5
       result2:Notify({ Title = "Success", Content = "Returned to surface!", Duration = 2 })
@@ -3377,8 +3367,8 @@ local function f34c()
   flag12 = false
 end
 
-local connect13
-local function f35c()
+connect13 = nil
+function f35c()
   if connect13 then connect13:Disconnect(); connect13 = nil end
   if v45 then
     connect13 = userInputService.InputBegan:Connect(function(input5, p19)
@@ -3409,7 +3399,7 @@ botKillerTab:CreateLabel("DO NOT CHANGE THE Keybind, if you do the keybinds will
 --═══════════════════════════════════════════════════════════════════
 -- SETTINGS
 --═══════════════════════════════════════════════════════════════════
-local settingsTab = window:CreateTab("Settings", nil)
+settingsTab = window:CreateTab("Settings", nil)
 settingsTab:CreateSection("Combat Settings")
 settingsTab:CreateSlider({
   Name = "PC Aura Speed", Range = { 1, 100 }, Increment = 1, Suffix = "% Speed",
@@ -3461,35 +3451,39 @@ settingsTab:CreateButton({
 --═══════════════════════════════════════════════════════════════════
 -- WHITELIST VALIDATION
 --═══════════════════════════════════════════════════════════════════
-local Players2 = game:GetService("Players")
-local WHITELIST = {
+Players2 = game:GetService("Players")
+WHITELIST = {
     4579527842,
     5345980190,
 }
-local whitelistedPlayers = {}
+whitelistedPlayers = {}
 
-local function isPlayerWhitelisted(p)
-  for _, id in ipairs(WHITELIST) do
-    if p.UserId == id then return true end
-  end
-  return false
+function isPlayerWhitelisted(player)
+    for _, id in ipairs(WHITELIST) do
+        if player.UserId == id then
+            return true
+        end
+    end
+    return false
 end
 
 print("🟢 Whitelist loaded. IDs: " .. table.concat(WHITELIST, ", "))
-Players2.PlayerAdded:Connect(function(p)
-  wait(0.1)
-  if not isPlayerWhitelisted(p) then
-    p:Kick("You are not whitelisted to use this script.")
-  else
-    whitelistedPlayers[p.UserId] = true
-  end
+
+Players2.PlayerAdded:Connect(function(player)
+    wait(0.1)
+    if not isPlayerWhitelisted(player) then
+        player:Kick("You are not whitelisted to use this script.")
+    else
+        whitelistedPlayers[player.UserId] = true
+    end
 end)
-for _, p in ipairs(Players2:GetPlayers()) do
-  if not isPlayerWhitelisted(p) then
-    p:Kick("You are not whitelisted to use this script.")
-  else
-    whitelistedPlayers[p.UserId] = true
-  end
+
+for _, player in ipairs(Players2:GetPlayers()) do
+    if not isPlayerWhitelisted(player) then
+        player:Kick("You are not whitelisted to use this script.")
+    else
+        whitelistedPlayers[player.UserId] = true
+    end
 end
 
 --═══════════════════════════════════════════════════════════════════
