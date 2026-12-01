@@ -730,212 +730,214 @@ UI_REFS.AutoFarm = CombatTab:CreateToggle({
     end,
 })
 
--- ═══════════════ COMBAT TAB (PC Aura / Auto-Clicker Synced) ═══════════════
+-- ═══════════════ COMBAT TAB (PC Aura) ═══════════════
 CombatTab:CreateSection("PC Aura (Auto-Clicker Synced)")
 
-local pcAuraEnabled = false
-local auraCps = 16
-local auraRange = 15
-local auraHitboxSize = 25
-local auraHitboxVisibility = 1
+do
+    local pcAuraEnabled = false
+    local cps = 16
+    local auraRange = 15
+    local hitboxSize = 25
+    local hitboxVisibility = 1
 
-local pcAuraTarget = nil
-local pcAuraHitboxCache = {}
-local pcAuraClickerThread = nil
-local pcAuraClickerActive = false
+    local currentTarget = nil
+    local hitboxCache = {}
+    local clickerThread = nil
+    local clickerActive = false
 
-local function pcAuraIsAlive(plr)
-    if not plr or not plr.Character then return false end
-    local hum = plr.Character:FindFirstChildOfClass("Humanoid")
-    return hum ~= nil and hum.Health > 0
-end
+    local function isAlive(plr)
+        if not plr or not plr.Character then return false end
+        local hum = plr.Character:FindFirstChildOfClass("Humanoid")
+        return hum ~= nil and hum.Health > 0
+    end
 
-local function pcAuraRestoreHitbox(plr)
-    if not plr or not plr.Character then return end
-    local hrp = plr.Character:FindFirstChild("HumanoidRootPart")
-    local saved = pcAuraHitboxCache[plr]
-    if hrp and saved then
+    local function restoreHitbox(plr)
+        if not plr or not plr.Character then return end
+        local hrp = plr.Character:FindFirstChild("HumanoidRootPart")
+        local saved = hitboxCache[plr]
+        if hrp and saved then
+            pcall(function()
+                hrp.Size         = saved.Size
+                hrp.Transparency = saved.Transparency
+                hrp.Material     = saved.Material
+                hrp.CanCollide   = saved.CanCollide
+                hrp.Color        = saved.Color
+                hrp.Shape        = saved.Shape
+            end)
+        end
+        hitboxCache[plr] = nil
+    end
+
+    local function restoreAllHitboxes()
+        for plr in pairs(hitboxCache) do
+            restoreHitbox(plr)
+        end
+        currentTarget = nil
+    end
+
+    local function expandHitbox(plr)
+        if not plr or not plr.Character then return end
+        local hrp = plr.Character:FindFirstChild("HumanoidRootPart")
+        if not hrp then return end
+        if not hitboxCache[plr] then
+            hitboxCache[plr] = {
+                Size         = hrp.Size,
+                Transparency = hrp.Transparency,
+                Material     = hrp.Material,
+                CanCollide   = hrp.CanCollide,
+                Color        = hrp.Color,
+                Shape        = hrp.Shape,
+            }
+        end
         pcall(function()
-            hrp.Size         = saved.Size
-            hrp.Transparency = saved.Transparency
-            hrp.Material     = saved.Material
-            hrp.CanCollide   = saved.CanCollide
-            hrp.Color        = saved.Color
-            hrp.Shape        = saved.Shape
+            hrp.Size         = Vector3.new(hitboxSize, hitboxSize, hitboxSize)
+            hrp.Transparency = hitboxVisibility
+            hrp.Color        = Color3.fromRGB(255, 100, 100)
+            hrp.Material     = Enum.Material.Neon
+            hrp.CanCollide   = false
+            hrp.Shape        = Enum.PartType.Ball
         end)
     end
-    pcAuraHitboxCache[plr] = nil
-end
 
-local function pcAuraRestoreAll()
-    for plr in pairs(pcAuraHitboxCache) do
-        pcAuraRestoreHitbox(plr)
-    end
-    pcAuraTarget = nil
-end
+    local function getClosestTarget()
+        local closest, closestDist = nil, math.huge
+        local myHrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+        if not myHrp then return nil, math.huge end
 
-local function pcAuraExpandHitbox(plr)
-    if not plr or not plr.Character then return end
-    local hrp = plr.Character:FindFirstChild("HumanoidRootPart")
-    if not hrp then return end
-    if not pcAuraHitboxCache[plr] then
-        pcAuraHitboxCache[plr] = {
-            Size         = hrp.Size,
-            Transparency = hrp.Transparency,
-            Material     = hrp.Material,
-            CanCollide   = hrp.CanCollide,
-            Color        = hrp.Color,
-            Shape        = hrp.Shape,
-        }
-    end
-    pcall(function()
-        hrp.Size         = Vector3.new(auraHitboxSize, auraHitboxSize, auraHitboxSize)
-        hrp.Transparency = auraHitboxVisibility
-        hrp.Color        = Color3.fromRGB(255, 100, 100)
-        hrp.Material     = Enum.Material.Neon
-        hrp.CanCollide   = false
-        hrp.Shape        = Enum.PartType.Ball
-    end)
-end
-
-local function pcAuraGetClosestTarget()
-    local closest, closestDist = nil, math.huge
-    local myHrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
-    if not myHrp then return nil, math.huge end
-
-    for _, plr in ipairs(Players:GetPlayers()) do
-        if plr ~= LocalPlayer and pcAuraIsAlive(plr) and not isProtected(plr) then
-            local tHrp = plr.Character:FindFirstChild("HumanoidRootPart")
-            if tHrp then
-                local dist = (myHrp.Position - tHrp.Position).Magnitude
-                if dist < closestDist then
-                    closest, closestDist = plr, dist
+        for _, plr in ipairs(Players:GetPlayers()) do
+            if plr ~= LocalPlayer and isAlive(plr) and not isProtected(plr) then
+                local tHrp = plr.Character:FindFirstChild("HumanoidRootPart")
+                if tHrp then
+                    local dist = (myHrp.Position - tHrp.Position).Magnitude
+                    if dist < closestDist then
+                        closest, closestDist = plr, dist
+                    end
                 end
             end
         end
+        return closest, closestDist
     end
-    return closest, closestDist
-end
 
-local function pcAuraDoClick()
-    local cam = Workspace.CurrentCamera
-    if not cam then return end
-    local vp = cam.ViewportSize
-    local x = math.floor(vp.X / 2)
-    local y = math.floor(vp.Y / 2)
-    pcall(function()
-        VirtualInputManager:SendMouseButtonEvent(x, y, 0, true, game, 1)
-    end)
-    task.wait(0.0001)
-    pcall(function()
-        VirtualInputManager:SendMouseButtonEvent(x, y, 0, false, game, 1)
-    end)
-end
+    local function doViewportClick()
+        local cam = Workspace.CurrentCamera
+        if not cam then return end
+        local vp = cam.ViewportSize
+        local x = math.floor(vp.X / 2)
+        local y = math.floor(vp.Y / 2)
+        pcall(function()
+            VirtualInputManager:SendMouseButtonEvent(x, y, 0, true, game, 1)
+        end)
+        task.wait(0.0001)
+        pcall(function()
+            VirtualInputManager:SendMouseButtonEvent(x, y, 0, false, game, 1)
+        end)
+    end
 
-local function pcAuraStartClicker()
-    if pcAuraClickerThread then return end
-    pcAuraClickerActive = true
-    pcAuraClickerThread = task.spawn(function()
-        while pcAuraClickerActive do
-            pcAuraDoClick()
-            task.wait(1 / math.max(1, auraCps))
+    local function startClicker()
+        if clickerThread then return end
+        clickerActive = true
+        clickerThread = task.spawn(function()
+            while clickerActive do
+                doViewportClick()
+                task.wait(1 / math.max(1, cps))
+            end
+            clickerThread = nil
+        end)
+    end
+
+    local function stopClicker()
+        clickerActive = false
+        if clickerThread then
+            pcall(function() task.cancel(clickerThread) end)
+            clickerThread = nil
         end
-        pcAuraClickerThread = nil
+    end
+
+    RunService.RenderStepped:Connect(function()
+        if not pcAuraEnabled then return end
+
+        local target, dist = getClosestTarget()
+        local myHrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+
+        if not myHrp or not target or dist > auraRange then
+            if currentTarget then
+                restoreAllHitboxes()
+            end
+            return
+        end
+
+        if currentTarget ~= target then
+            restoreAllHitboxes()
+            currentTarget = target
+        end
+        expandHitbox(target)
     end)
+
+    UI_REFS.PCAura = CombatTab:CreateToggle({
+        Name = "PC Aura: OFF / ON (auto-enables Auto-Clicker)",
+        CurrentValue = false,
+        Callback = function(on)
+            pcAuraEnabled = on
+            if on then
+                startClicker()
+                Rayfield:Notify({
+                    Title = "PC Aura",
+                    Content = "Enabled. Auto-Clicker auto-enabled.",
+                    Duration = 4,
+                })
+            else
+                restoreAllHitboxes()
+                stopClicker()
+                Rayfield:Notify({
+                    Title = "PC Aura",
+                    Content = "Disabled; hitboxes restored. Auto-Clicker auto-disabled.",
+                    Duration = 3,
+                })
+            end
+        end,
+    })
+
+    CombatTab:CreateParagraph({
+        Title = "PC Aura",
+        Content = "Auto-attacks the closest player in range. Combines hitbox expand and autoclick for constant damage. Respects your whitelist/blacklist.",
+    })
+
+    UI_REFS.PCAuraCPS = CombatTab:CreateSlider({
+        Name = "PC Aura CPS",
+        Range = { 1, 20 },
+        Increment = 1,
+        Suffix = " CPS",
+        CurrentValue = cps,
+        Callback = function(v) cps = math.clamp(v, 1, 30) end,
+    })
+
+    UI_REFS.PCAuraRange = CombatTab:CreateSlider({
+        Name = "PC Aura Range",
+        Range = { 5, 20 },
+        Increment = 1,
+        Suffix = " studs",
+        CurrentValue = auraRange,
+        Callback = function(v) auraRange = v end,
+    })
+
+    CombatTab:CreateSlider({
+        Name = "PC Aura Hitbox Size",
+        Range = { 2, 35 },
+        Increment = 1,
+        Suffix = " studs",
+        CurrentValue = hitboxSize,
+        Callback = function(v) hitboxSize = v end,
+    })
+
+    CombatTab:CreateSlider({
+        Name = "PC Aura Hitbox Visibility",
+        Range = { 0, 1 },
+        Increment = 0.1,
+        Suffix = " transparency",
+        CurrentValue = hitboxVisibility,
+        Callback = function(v) hitboxVisibility = v end,
+    })
 end
-
-local function pcAuraStopClicker()
-    pcAuraClickerActive = false
-    if pcAuraClickerThread then
-        pcall(function() task.cancel(pcAuraClickerThread) end)
-        pcAuraClickerThread = nil
-    end
-end
-
-RunService.RenderStepped:Connect(function()
-    if not pcAuraEnabled then return end
-
-    local target, dist = pcAuraGetClosestTarget()
-    local myHrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
-
-    if not myHrp or not target or dist > auraRange then
-        if pcAuraTarget then
-            pcAuraRestoreAll()
-        end
-        return
-    end
-
-    if pcAuraTarget ~= target then
-        pcAuraRestoreAll()
-        pcAuraTarget = target
-    end
-    pcAuraExpandHitbox(target)
-end)
-
-UI_REFS.PCAura = CombatTab:CreateToggle({
-    Name = "PC Aura: OFF / ON (auto-enables Auto-Clicker)",
-    CurrentValue = false,
-    Callback = function(on)
-        pcAuraEnabled = on
-        if on then
-            pcAuraStartClicker()
-            Rayfield:Notify({
-                Title = "PC Aura",
-                Content = "Enabled. Auto-Clicker auto-enabled.",
-                Duration = 4,
-            })
-        else
-            pcAuraRestoreAll()
-            pcAuraStopClicker()
-            Rayfield:Notify({
-                Title = "PC Aura",
-                Content = "Disabled; hitboxes restored. Auto-Clicker auto-disabled.",
-                Duration = 3,
-            })
-        end
-    end,
-})
-
-CombatTab:CreateParagraph({
-    Title = "PC Aura",
-    Content = "Auto-attacks the closest player in range. Combines hitbox expand and autoclick for constant damage. Respects your whitelist/blacklist.",
-})
-
-UI_REFS.PCAuraCPS = CombatTab:CreateSlider({
-    Name = "PC Aura CPS",
-    Range = { 1, 20 },
-    Increment = 1,
-    Suffix = " CPS",
-    CurrentValue = auraCps,
-    Callback = function(v) auraCps = math.clamp(v, 1, 30) end,
-})
-
-UI_REFS.PCAuraRange = CombatTab:CreateSlider({
-    Name = "PC Aura Range",
-    Range = { 5, 20 },
-    Increment = 1,
-    Suffix = " studs",
-    CurrentValue = auraRange,
-    Callback = function(v) auraRange = v end,
-})
-
-CombatTab:CreateSlider({
-    Name = "PC Aura Hitbox Size",
-    Range = { 2, 35 },
-    Increment = 1,
-    Suffix = " studs",
-    CurrentValue = auraHitboxSize,
-    Callback = function(v) auraHitboxSize = v end,
-})
-
-CombatTab:CreateSlider({
-    Name = "PC Aura Hitbox Visibility",
-    Range = { 0, 1 },
-    Increment = 0.1,
-    Suffix = " transparency",
-    CurrentValue = auraHitboxVisibility,
-    Callback = function(v) auraHitboxVisibility = v end,
-})
 
 -- ═══════════════ COMBAT TAB (Defense) ═══════════════
 CombatTab:CreateSection("Defense (Force Field)")
